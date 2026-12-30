@@ -90,3 +90,36 @@ def test_csv_upload_validation_and_storage(client):
     )
     assert response.status_code == 201, response.text
     assert response.json()["valid_rows"] == 1
+
+
+def test_image_upload_metadata_and_file_retrieval(client):
+    image_bytes = b"fake-image-content-for-api-test"
+    uploaded = client.post(
+        "/api/v1/assets",
+        files={"file": ("field-photo.jpg", image_bytes, "image/jpeg")},
+        data={"image_type": "field"},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    asset = uploaded.json()
+    assert asset["file_name"] == "field-photo.jpg"
+    assert asset["file_size_bytes"] == len(image_bytes)
+
+    downloaded = client.get(f"/api/v1/assets/{asset['id']}/file")
+    assert downloaded.status_code == 200
+    assert downloaded.content == image_bytes
+
+    history = client.get("/api/v1/assets")
+    assert history.status_code == 200
+    assert len(history.json()) == 1
+
+
+def test_csv_upload_history_endpoint(client):
+    csv_content = b"Date,SM%\n2026-01-05,28.5\n"
+    uploaded = client.post(
+        "/api/v1/csv-uploads",
+        files={"file": ("observations.csv", csv_content, "text/csv")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    history = client.get("/api/v1/csv-uploads")
+    assert history.status_code == 200
+    assert len(history.json()) == 1

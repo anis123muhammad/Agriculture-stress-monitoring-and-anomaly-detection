@@ -1,6 +1,9 @@
 from uuid import UUID
+from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, UploadFile, HTTPException
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 from app.db.session import get_db
 from app.db.models import Field, UploadedAsset
 from app.core.config import settings
@@ -40,3 +43,33 @@ def get_asset(asset_id: UUID, db: Session = Depends(get_db)):
     if not item:
         raise HTTPException(status_code=404, detail="Asset not found")
     return item
+
+
+@router.get("", response_model=list[AssetRead])
+def list_assets(
+    offset: int = 0, limit: int = 50, db: Session = Depends(get_db)
+):
+    if offset < 0 or not 1 <= limit <= 100:
+        raise HTTPException(status_code=422, detail="offset must be non-negative and limit must be between 1 and 100")
+    statement = select(UploadedAsset).order_by(UploadedAsset.upload_date.desc()).offset(offset).limit(limit)
+    return list(db.scalars(statement).all())
+
+
+@router.get("/{asset_id}/file", response_class=FileResponse)
+def download_asset_file(asset_id: UUID, db: Session = Depends(get_db)):
+    item = db.get(UploadedAsset, asset_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Asset not found")
+
+    storage_root = settings.local_storage_dir.resolve()
+    file_path = (storage_root / item.storage_path).resolve()
+    if not file_path.is_relative_to(storage_root):
+        raise HTTPException(status_code=400, detail="Invalid stored file path")
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Stored asset file not found")
+
+    return FileResponse(
+        path=file_path,
+        media_type=item.file_type or "application/octet-stream",
+        filename=item.file_name,
+    )

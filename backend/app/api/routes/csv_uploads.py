@@ -1,6 +1,7 @@
 from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, UploadFile, HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 from app.db.session import get_db
 from app.db.models import Field, CsvUpload, Observation
 from app.core.config import settings
@@ -59,3 +60,13 @@ def get_csv_upload(upload_id: UUID, db: Session = Depends(get_db)):
     if not item:
         raise HTTPException(status_code=404, detail="CSV upload not found")
     return item
+
+
+@router.get("", response_model=list[CsvUploadRead])
+def list_csv_uploads(
+    offset: int = 0, limit: int = 50, db: Session = Depends(get_db)
+):
+    if offset < 0 or not 1 <= limit <= 100:
+        raise HTTPException(status_code=422, detail="offset must be non-negative and limit must be between 1 and 100")
+    statement = select(CsvUpload).order_by(CsvUpload.uploaded_at.desc()).offset(offset).limit(limit)
+    return list(db.scalars(statement).all())
