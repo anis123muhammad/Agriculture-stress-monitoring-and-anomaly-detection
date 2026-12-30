@@ -9,5 +9,26 @@ __pycache__/
 storage/
 **/storage/
 *.pyc
+*.pyo
+*.pyd
 *.db
 *.sqlite3
+
+# Research workspace: datasets, weights, checkpoints, external repos, caches, outputs
+research/data/raw/
+research/data/processed/
+research/data/external/
+research/models/pretrained/
+research/models/checkpoints/
+research/external/
+research/outputs/
+*.pth
+*.pt
+*.safetensors
+*.ckpt
+*.onnx
+.cache/
+**/.cache/
+.ipynb_checkpoints/
+**/.ipynb_checkpoints/
+*.egg-info/
