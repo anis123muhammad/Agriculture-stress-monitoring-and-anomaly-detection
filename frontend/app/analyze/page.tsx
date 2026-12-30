@@ -1,314 +1,113 @@
 'use client';
 
-import { useState } from 'react';
-import {
-  AlertCircle,
-  Activity,
-  BarChart3,
-  FlaskConical,
-  Gauge,
-  LineChart as LineChartIcon,
-  Loader2,
-  PlayCircle,
-  ShieldAlert,
-  X,
-} from 'lucide-react';
-import {
-  CartesianGrid,
-  Line,
-  LineChart,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
+import { useEffect, useState } from 'react';
+import { AlertCircle, CheckCircle2, Loader2, MapPin, UploadCloud, LocateFixed } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Skeleton } from '@/components/ui/skeleton';
-import { FilterBar } from '@/components/site/filter-bar';
 import { FileUpload } from '@/components/site/file-upload';
-import { StressBadge } from '@/components/site/stress-badge';
-import { useFilters } from '@/lib/filters';
-import { runAnalysis, MOCK_NOTE } from '@/lib/api';
-import { STRESS_CLASS_COLORS } from '@/lib/mock-data';
-import type { AnalysisResult } from '@/lib/types';
+import { LocationPicker } from '@/components/site/location-picker';
+import { API_ENDPOINTS, apiGet, apiPostJson, getErrorMessage, uploadAsset } from '@/lib/api';
 
-const CHART_SERIES: { key: 'ndvi' | 'ndwi' | 'soilMoisture'; label: string; color: string }[] = [
-  { key: 'ndvi', label: 'NDVI', color: '#16a34a' },
-  { key: 'ndwi', label: 'NDWI', color: '#0e7490' },
-  { key: 'soilMoisture', label: 'Soil moisture (%)', color: '#b45309' },
-];
+type Mode = 'image' | 'location';
+type Point = { lat: number; lng: number };
+
+function objectValue(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+function firstValue(data: Record<string, unknown>, keys: string[]): unknown {
+  const entry = Object.entries(data).find(([key, value]) => keys.includes(key.toLowerCase()) && value !== null && value !== undefined);
+  return entry?.[1];
+}
 
 export default function AnalyzePage() {
-  const { fieldId, date, season, crop } = useFilters();
-  const [attachedFile, setAttachedFile] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<AnalysisResult | null>(null);
+  const [modelsMessage, setModelsMessage] = useState('Checking registered backend models…');
+  useEffect(() => {
+    apiGet<unknown>(API_ENDPOINTS.models).then(data => setModelsMessage(`Backend models response: ${JSON.stringify(data)}`)).catch(error => setModelsMessage(getErrorMessage(error)));
+  }, []);
 
-  async function handleRun() {
-    setLoading(true);
-    setError(null);
-    setResult(null);
+  const [mode, setMode] = useState<Mode>('image');
+  const [file, setFile] = useState<File | null>(null);
+  const [locationName, setLocationName] = useState('');
+  const [point, setPoint] = useState<Point | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [uploadedAsset, setUploadedAsset] = useState<Record<string, unknown> | null>(null);
+  const [prediction, setPrediction] = useState<unknown>(null);
+  const [fieldResponse, setFieldResponse] = useState<unknown>(null);
+
+  async function handleImageUpload() {
+    if (!file) { setMessage('Please select a wheat image first.'); return; }
+    setBusy(true); setMessage(null); setUploadedAsset(null); setPrediction(null);
     try {
-      const res = await runAnalysis({ fieldId, date, season, crop, fileName: attachedFile ?? undefined });
-      setResult(res);
-    } catch {
-      setError('The analysis service could not be reached. Please try again in a moment.');
-    } finally {
-      setLoading(false);
-    }
+      const asset = await uploadAsset<Record<string, unknown>>(file);
+      setUploadedAsset(asset);
+      const id = asset.asset_id ?? asset.id;
+      if (!id) {
+        setMessage('The image was uploaded, but the backend response did not include asset_id or id. Prediction was not requested.');
+        return;
+      }
+      const result = await apiPostJson<unknown>(API_ENDPOINTS.predictions, { asset_id: id });
+      setPrediction(result);
+    } catch (error) { setMessage(getErrorMessage(error)); }
+    finally { setBusy(false); }
   }
 
-  return (
-    <div className="mx-auto max-w-7xl space-y-8 px-4 py-10 sm:px-6 lg:px-8">
-      <header>
-        <h1 className="text-3xl font-bold tracking-tight">Analyze</h1>
-        <p className="mt-2 max-w-2xl text-muted-foreground">
-          Choose a field and observation window, optionally attach a data file,
-          then run the stress analysis. Results below use clearly labelled mock
-          data until the FastAPI backend is connected.
-        </p>
-      </header>
+  async function handleLocationSave() {
+    if (!locationName.trim() && !point) { setMessage('Enter a city/village/field name or select a point on the map.'); return; }
+    setBusy(true); setMessage(null); setFieldResponse(null);
+    const payload: Record<string, unknown> = { name: locationName.trim() || 'Selected map location', crop: 'Wheat' };
+    if (point) { payload.latitude = point.lat; payload.longitude = point.lng; }
+    try { setFieldResponse(await apiPostJson<unknown>(API_ENDPOINTS.fields, payload)); }
+    catch (error) { setMessage(`Location save request: ${getErrorMessage(error)} The backend may require coordinates or different field names; confirm its field schema if it returns 422.`); }
+    finally { setBusy(false); }
+  }
 
-      <FilterBar />
+  function useCurrentLocation() {
+    setMessage(null);
+    if (!navigator.geolocation) { setMessage('Location access is not supported by this browser.'); return; }
+    setBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      position => { setPoint({ lat: Number(position.coords.latitude.toFixed(6)), lng: Number(position.coords.longitude.toFixed(6)) }); setBusy(false); },
+      error => { setMessage(error.message || 'Could not access your current location.'); setBusy(false); },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-1">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <BarChart3 className="h-4 w-4 text-primary" aria-hidden />
-              Data file (optional)
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <FileUpload onFileChange={(f) => setAttachedFile(f?.name ?? null)} />
-          </CardContent>
-        </Card>
+  const predictionObject = objectValue(prediction);
+  const label = predictionObject ? firstValue(predictionObject, ['class_label', 'stress_class', 'label', 'predicted_class', 'prediction']) : undefined;
+  const confidence = predictionObject ? firstValue(predictionObject, ['confidence', 'confidence_score', 'probability']) : undefined;
 
-        <Card className="flex flex-col lg:col-span-2">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <PlayCircle className="h-4 w-4 text-primary" aria-hidden />
-              Run analysis
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-1 flex-col justify-between gap-4">
-            <p className="text-sm text-muted-foreground">
-              The request is prepared as{' '}
-              <code className="rounded bg-muted px-1.5 py-0.5 text-xs">POST /api/v1/analyze</code>{' '}
-              for the future FastAPI service. Until then a mock response is shown
-              after a short simulated delay.
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <Button onClick={handleRun} disabled={loading} size="lg">
-                {loading ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
-                    Analyzing…
-                  </>
-                ) : (
-                  <>
-                    <PlayCircle className="mr-2 h-4 w-4" aria-hidden />
-                    Run analysis
-                  </>
-                )}
-              </Button>
-              {result && (
-                <Button variant="outline" onClick={() => setResult(null)} disabled={loading}>
-                  <X className="mr-1.5 h-4 w-4" aria-hidden />
-                  Clear results
-                </Button>
-              )}
-              <span className="text-xs text-muted-foreground">
-                {attachedFile ? `Attached: ${attachedFile}` : 'No file attached — field data only'}
-              </span>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {error && (
-        <Alert variant="destructive" role="alert">
-          <AlertCircle className="h-4 w-4" aria-hidden />
-          <AlertTitle>Analysis failed</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-
-      {loading && (
-        <div className="space-y-4" aria-busy="true" aria-live="polite">
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-            Crunching mock indicators for {fieldId}…
-          </p>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Card key={i}>
-                <CardContent className="space-y-3 pt-6">
-                  <Skeleton className="h-4 w-2/3" />
-                  <Skeleton className="h-8 w-1/2" />
-                  <Skeleton className="h-3 w-full" />
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {result && !loading && (
-        <div className="space-y-6" aria-live="polite">
-          {/* Result cards */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Card className="border-2" style={{ borderColor: STRESS_CLASS_COLORS[result.stressClass] }}>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs font-medium text-muted-foreground">Stress class</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <StressBadge stressClass={result.stressClass} className="text-sm" />
-                <p className="mt-2 text-xs text-muted-foreground">
-                  {result.fieldName} · {result.date} · {result.season}
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
-                <CardTitle className="text-xs font-medium text-muted-foreground">Anomaly score</CardTitle>
-                <Activity className="h-4 w-4 text-muted-foreground" aria-hidden />
-              </CardHeader>
-              <CardContent>
-                <p className="text-3xl font-bold">{result.anomalyScore}<span className="text-base font-medium text-muted-foreground">/100</span></p>
-                <p className="mt-1 text-xs text-muted-foreground">Higher values = more unusual vs the field baseline</p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
-                <CardTitle className="text-xs font-medium text-muted-foreground">Model confidence</CardTitle>
-                <Gauge className="h-4 w-4 text-muted-foreground" aria-hidden />
-              </CardHeader>
-              <CardContent>
-                <p className="text-3xl font-bold">{result.confidence}<span className="text-base font-medium text-muted-foreground">%</span></p>
-                <p className="mt-1 text-xs text-muted-foreground">Simulated confidence in this classification</p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
-                <CardTitle className="text-xs font-medium text-muted-foreground">Warnings</CardTitle>
-                <ShieldAlert className="h-4 w-4 text-amber-600" aria-hidden />
-              </CardHeader>
-              <CardContent>
-                <p className="text-3xl font-bold">{result.warnings.length}</p>
-                <ul className="mt-1 space-y-1">
-                  {result.warnings.map((w) => (
-                    <li key={w} className="text-xs leading-snug text-muted-foreground">{w}</li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Indicators */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Mock indicator values</CardTitle>
-            </CardHeader>
-            <CardContent className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-              {[
-                ['NDVI', result.metrics.ndvi.toFixed(2)],
-                ['NDWI', result.metrics.ndwi.toFixed(2)],
-                ['Soil moisture', `${result.metrics.soilMoisturePct}%`],
-                ['Temp anomaly', `+${result.metrics.tempAnomalyC} °C`],
-                ['Rainfall', `${result.metrics.rainfallMm} mm`],
-              ].map(([label, value]) => (
-                <div key={label} className="rounded-lg bg-muted p-3 text-center">
-                  <p className="text-lg font-bold">{value}</p>
-                  <p className="text-xs text-muted-foreground">{label}</p>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-
-          {/* Charts */}
-          <div className="grid gap-6 lg:grid-cols-2">
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <LineChartIcon className="h-4 w-4 text-primary" aria-hidden />
-                  Vegetation &amp; moisture trend
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="h-72" role="img" aria-label="Line chart of NDVI, NDWI and soil moisture over recent weeks (mock data)">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={result.timeSeries} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e4e4e7" />
-                      <XAxis dataKey="label" fontSize={11} tickLine={false} />
-                      <YAxis fontSize={11} tickLine={false} />
-                      <Tooltip />
-                      {CHART_SERIES.map((s) => (
-                        <Line
-                          key={s.key}
-                          type="monotone"
-                          dataKey={s.key}
-                          name={s.label}
-                          stroke={s.color}
-                          strokeWidth={2}
-                          dot={{ r: 3 }}
-                        />
-                      ))}
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Activity className="h-4 w-4 text-primary" aria-hidden />
-                  Anomaly score trend
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="h-72" role="img" aria-label="Line chart of anomaly score over recent weeks (mock data)">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={result.timeSeries} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e4e4e7" />
-                      <XAxis dataKey="label" fontSize={11} tickLine={false} />
-                      <YAxis fontSize={11} tickLine={false} domain={[0, 100]} />
-                      <Tooltip />
-                      <ReferenceLine
-                        y={40}
-                        stroke="#f59e0b"
-                        strokeDasharray="4 4"
-                        label={{ value: 'Alert threshold', fontSize: 11, position: 'insideTopRight' }}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="anomaly"
-                        name="Anomaly score"
-                        stroke="#dc2626"
-                        strokeWidth={2}
-                        dot={{ r: 3 }}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          <p className="flex items-center gap-1.5 text-xs italic text-muted-foreground">
-            <FlaskConical className="h-3.5 w-3.5" aria-hidden />
-            {MOCK_NOTE}
-          </p>
-        </div>
-      )}
+  return <div className="mx-auto max-w-5xl space-y-7 px-4 py-10 sm:px-6 lg:px-8">
+    <header><h1 className="text-3xl font-bold tracking-tight">Analyze</h1><p className="mt-2 max-w-2xl text-muted-foreground">Choose an image workflow or record a field location. Results appear only when the backend returns real data.</p></header>
+    <div className="flex flex-wrap gap-2" role="tablist" aria-label="Analysis type">
+      <Button variant={mode === 'image' ? 'default' : 'outline'} onClick={() => { setMode('image'); setMessage(null); }}><UploadCloud className="mr-2 h-4 w-4" />Image-based analysis</Button>
+      <Button variant={mode === 'location' ? 'default' : 'outline'} onClick={() => { setMode('location'); setMessage(null); }}><MapPin className="mr-2 h-4 w-4" />Location-based analysis</Button>
     </div>
-  );
+
+    {mode === 'image' ? <Card><CardHeader><CardTitle>Upload wheat image</CardTitle></CardHeader><CardContent className="space-y-5">
+      <p className="text-sm text-muted-foreground">Select a PNG, JPG or TIFF image. The actual file is sent using multipart/form-data.</p>
+      <FileUpload onFileChange={next => { setFile(next); setUploadedAsset(null); setPrediction(null); setMessage(null); }} />
+      <Button onClick={handleImageUpload} disabled={busy || !file}>{busy ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Sending…</> : 'Upload image and request prediction'}</Button>
+      {uploadedAsset && <Alert><CheckCircle2 className="h-4 w-4" /><AlertTitle>File upload response (not a prediction)</AlertTitle><AlertDescription><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(uploadedAsset, null, 2)}</pre></AlertDescription></Alert>}
+      {prediction !== null && <Alert><CheckCircle2 className="h-4 w-4" /><AlertTitle>Backend prediction response</AlertTitle><AlertDescription>
+        {label !== undefined && <p className="mt-2"><strong>Class:</strong> {String(label)}</p>}
+        {confidence !== undefined && <p><strong>Confidence:</strong> {typeof confidence === 'number' && confidence <= 1 ? `${(confidence * 100).toFixed(1)}%` : String(confidence)}</p>}
+        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(prediction, null, 2)}</pre>
+      </AlertDescription></Alert>}
+      <div className="rounded-lg border bg-muted/30 p-3"><p className="text-sm font-medium">Backend model availability</p><p className="mt-1 break-words text-xs text-muted-foreground">{modelsMessage}</p></div>
+    </CardContent></Card> : <Card><CardHeader><CardTitle>Select field location</CardTitle></CardHeader><CardContent className="space-y-4">
+      <div className="space-y-2"><label htmlFor="location-name" className="text-sm font-medium">City, village or field name (optional if map pin is selected)</label><input id="location-name" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={locationName} onChange={e => setLocationName(e.target.value)} placeholder="e.g. Faisalabad or UAF wheat field" /></div>
+      <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={useCurrentLocation} disabled={busy}><LocateFixed className="mr-2 h-4 w-4" />Use my current location</Button></div>
+      <p className="text-sm text-muted-foreground">You can enter a place name, click the map to place a pin, or use your device location. Latitude and longitude sync when a point is selected.</p>
+      <LocationPicker value={point} onChange={setPoint} />
+      <div className="grid gap-3 sm:grid-cols-2"><div><label className="text-xs text-muted-foreground">Latitude</label><input readOnly value={point?.lat ?? ''} className="h-10 w-full rounded-md border bg-muted px-3 text-sm" /></div><div><label className="text-xs text-muted-foreground">Longitude</label><input readOnly value={point?.lng ?? ''} className="h-10 w-full rounded-md border bg-muted px-3 text-sm" /></div></div>
+      <Button onClick={handleLocationSave} disabled={busy || (!locationName.trim() && !point)}><MapPin className="mr-2 h-4 w-4" />{busy ? 'Saving…' : 'Save location'}</Button>
+      {fieldResponse !== null && <Alert><CheckCircle2 className="h-4 w-4" /><AlertTitle>Backend location response</AlertTitle><AlertDescription><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(fieldResponse, null, 2)}</pre></AlertDescription></Alert>}
+      <p className="text-xs text-muted-foreground">Location capture is not satellite analysis. NDVI, NDWI and temperature are not shown unless a real data API supplies them.</p>
+    </CardContent></Card>}
+
+    {message && <Alert variant="destructive"><AlertCircle className="h-4 w-4" /><AlertTitle>Information</AlertTitle><AlertDescription>{message}</AlertDescription></Alert>}
+    <p className="text-xs text-muted-foreground">Research prototype only. An uploaded file or saved location does not mean an AI prediction or satellite analysis has been made.</p>
+  </div>;
 }

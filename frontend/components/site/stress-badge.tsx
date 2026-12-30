@@ -4,7 +4,7 @@ import type { StressClass } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 export function StressBadge({ stressClass, className }: { stressClass: StressClass; className?: string }) {
-  const color = STRESS_CLASS_COLORS[stressClass];
+  const color = STRESS_CLASS_COLORS[stressClass] ?? '#64748b';
   return (
     <Badge
       variant="outline"

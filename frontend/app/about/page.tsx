@@ -45,10 +45,10 @@ const PIPELINE = [
 ];
 
 const ROADMAP = [
-  { label: 'Phase 1 — frontend UI with clearly labelled mock data', done: true },
-  { label: 'Phase 2 — dataset collection and model training (not started; no model built yet)', done: false },
-  { label: 'Phase 3 — FastAPI backend behind NEXT_PUBLIC_API_URL', done: false },
-  { label: 'Phase 4 — real satellite data ingestion and field validation', done: false },
+  { label: 'Phase 1 — frontend UI with mock prediction values removed', done: true },
+  { label: 'Phase 2 — FastAPI foundation: fields, asset upload, CSV validation and model registry', done: true },
+  { label: 'Next — confirm request/response schemas and connect real field and upload workflows', done: false },
+  { label: 'Later — trained AI model, real predictions and verified satellite data', done: false },
 ];
 
 export default function AboutPage() {
@@ -70,11 +70,10 @@ export default function AboutPage() {
         <FlaskConical className="h-4 w-4" aria-hidden />
         <AlertTitle>Research prototype disclaimer</AlertTitle>
         <AlertDescription>
-          This website is a Phase 1 research prototype. Every stress class,
-          anomaly score, confidence value and chart on these pages is clearly
-          labelled <strong>mock demonstration data</strong>. No machine-learning
-          model has been built or trained, and nothing here should be used for
-          real farm or irrigation decisions.
+          This website is a Phase 1 research prototype. No machine-learning model
+          has been integrated and no real satellite analysis is currently
+          produced. Sample prediction values and field markers are not displayed.
+          Nothing here should be used for real farm or irrigation decisions.
         </AlertDescription>
       </Alert>
 
@@ -125,8 +124,8 @@ export default function AboutPage() {
               <li><strong className="text-foreground">Next.js + React + TypeScript</strong> — pages and interactivity</li>
               <li><strong className="text-foreground">Tailwind CSS + shadcn/ui</strong> — design system and accessibility</li>
               <li><strong className="text-foreground">Recharts</strong> — interactive trend and anomaly charts</li>
-              <li><strong className="text-foreground">Leaflet + OpenStreetMap</strong> — labelled sample field map</li>
-              <li><strong className="text-foreground">FastAPI (planned)</strong> — future prediction service via an environment-stored API URL</li>
+              <li><strong className="text-foreground">Leaflet + OpenStreetMap</strong> — user-selected field location</li>
+              <li><strong className="text-foreground">FastAPI + PostgreSQL</strong> — Phase 1 backend foundation; prediction integration is pending</li>
             </ul>
           </CardContent>
         </Card>
@@ -157,7 +156,7 @@ export default function AboutPage() {
           </Link>
         </Button>
         <Button asChild variant="outline">
-          <Link href="/map">View sample fields</Link>
+          <Link href="/map">Select field location</Link>
         </Button>
       </div>
     </div>

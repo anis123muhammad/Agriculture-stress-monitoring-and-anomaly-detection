@@ -1,8 +1,5 @@
-export type StressClass =
-  | 'Healthy'
-  | 'Mild Stress'
-  | 'Moderate Stress'
-  | 'Severe Stress';
+// Keep model labels open-ended; the UI must not restrict future model classes.
+export type StressClass = string;
 
 export type Season = 'Rabi' | 'Kharif' | 'Zaid';
 
